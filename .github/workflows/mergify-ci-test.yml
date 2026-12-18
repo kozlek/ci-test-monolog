@@ -1,0 +1,73 @@
+name: mergify ci test
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  as-is:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      mongodb:
+        image: mongo:5.0
+        ports:
+          - 27017:27017
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: "8.4"
+          extensions: mongodb, redis, amqp
+          ini-values: memory_limit=-1
+          tools: composer:v2
+          coverage: none
+      - name: Install the dependencies
+        run: |
+          composer require mongodb/mongodb --dev --no-update
+          composer require --no-update --no-interaction --dev elasticsearch/elasticsearch:^7
+          composer update --prefer-dist --no-interaction --no-progress
+      - name: Run the tests
+        run: |
+          composer exec phpunit -- --exclude-group Elasticsearch --exclude-group Elastica --exclude-group e2e
+        env:
+          COMPOSER_ROOT_VERSION: "dev-main"
+
+  mergify-ci-test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    services:
+      mongodb:
+        image: mongo:5.0
+        ports:
+          - 27017:27017
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: "8.4"
+          extensions: mongodb, redis, amqp
+          ini-values: memory_limit=-1
+          tools: composer:v2
+          coverage: none
+      - name: Install the dependencies
+        run: |
+          composer require mongodb/mongodb --dev --no-update
+          composer require --no-update --no-interaction --dev elasticsearch/elasticsearch:^7
+          composer update --prefer-dist --no-interaction --no-progress
+      - uses: Mergifyio/setup-cli@v1
+        with:
+          mergify_cli_version: "2026.12.21"
+      - name: Run the tests
+        run: |
+          mergify ci test --framework phpunit -- composer exec phpunit -- --exclude-group Elasticsearch --exclude-group Elastica --exclude-group e2e
+        env:
+          COMPOSER_ROOT_VERSION: "dev-main"

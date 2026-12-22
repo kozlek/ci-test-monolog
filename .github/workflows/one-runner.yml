@@ -1,0 +1,81 @@
+name: as is and through mergify on one runner
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  alternate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      id-token: write
+    services:
+      mongodb:
+        image: mongo:5.0
+        ports:
+          - 27017:27017
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: "8.4"
+          extensions: mongodb, redis, amqp
+          ini-values: memory_limit=-1
+          tools: composer:v2
+          coverage: none
+      - name: Install the dependencies
+        run: |
+          composer require mongodb/mongodb --dev --no-update
+          composer require --no-update --no-interaction --dev elasticsearch/elasticsearch:^7
+          composer update --prefer-dist --no-interaction --no-progress
+      - uses: Mergifyio/setup-cli@v1
+        with:
+          mergify_cli_version: "2026.12.25"
+      - name: Warm up, untimed
+        continue-on-error: true
+        run: |
+          composer exec phpunit -- --exclude-group Elasticsearch --exclude-group Elastica --exclude-group e2e
+        env:
+          COMPOSER_ROOT_VERSION: "dev-main"
+      - name: Run the tests as is and through mergify, three times each
+        run: |
+          set +e
+          rows=()
+          i=0
+          for way in as-is mergify mergify as-is as-is mergify; do
+            i=$((i + 1))
+            log="$RUNNER_TEMP/run-$i.log"
+            :
+            echo "::group::run $i, $way"
+            start=$(date +%s.%N)
+            if [ "$way" = mergify ]; then
+              mergify ci test --framework phpunit -- composer exec phpunit -- --exclude-group Elasticsearch --exclude-group Elastica --exclude-group e2e 2>&1 | tee "$log"
+            else
+              composer exec phpunit -- --exclude-group Elasticsearch --exclude-group Elastica --exclude-group e2e 2>&1 | tee "$log"
+            fi
+            status=${PIPESTATUS[0]}
+            end=$(date +%s.%N)
+            echo "::endgroup::"
+            tests=$(grep -oE '^(OK \([0-9]+ tests?|Tests: [0-9]+)' "$log" | grep -oE '[0-9]+' | head -1)
+            compiled=$(grep -cE '^\s*Compiling ' "$log" || true)
+            step=$(python3 -c "print(f'{$end - $start:.0f}')")
+            rows+=("| $i | $way | $step s | $tests | $compiled | $status |")
+            echo "run $i, $way: step $step s, $tests tests, $compiled compiled, exit $status"
+          done
+          {
+            echo "| Run | Way | Step | Tests | Crates compiled | Exit |"
+            echo "| -- | -- | -- | -- | -- | -- |"
+            printf '%s\n' "${rows[@]}"
+            echo
+            echo "Mergify's report of the last run through mergify:"
+            echo '```'
+            sed -n '/=\+ Mergify Test Engine =\+/,$p' "$RUNNER_TEMP/run-6.log" | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | head -60
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+        env:
+          COMPOSER_ROOT_VERSION: "dev-main"

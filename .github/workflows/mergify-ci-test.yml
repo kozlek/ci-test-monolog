@@ -65,7 +65,7 @@ jobs:
           composer update --prefer-dist --no-interaction --no-progress
       - uses: Mergifyio/setup-cli@v1
         with:
-          mergify_cli_version: "2026.12.26"
+          mergify_cli_version: "2026.12.28"
       - name: Run the tests
         run: |
           mergify ci test --framework phpunit -- composer exec phpunit -- --exclude-group Elasticsearch --exclude-group Elastica --exclude-group e2e

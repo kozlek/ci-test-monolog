@@ -1,0 +1,72 @@
+name: how long monolog's listing takes
+
+on:
+  push:
+    branches: [probe-listing]
+
+jobs:
+  alternate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      id-token: write
+    services:
+      mongodb:
+        image: mongo:5.0
+        ports:
+          - 27017:27017
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: "8.4"
+          extensions: mongodb, redis, amqp
+          ini-values: memory_limit=-1
+          tools: composer:v2
+          coverage: none
+      - name: Install the dependencies
+        run: |
+          composer require mongodb/mongodb --dev --no-update
+          composer require --no-update --no-interaction --dev elasticsearch/elasticsearch:^7
+          composer update --prefer-dist --no-interaction --no-progress
+        env:
+          COMPOSER_ROOT_VERSION: "dev-main"
+      - uses: Mergifyio/setup-cli@v1
+        with:
+          mergify_cli_version: "2026.12.28"
+      - name: Warm up, untimed
+        continue-on-error: true
+        run: |
+          composer exec phpunit -- --exclude-group Elasticsearch --exclude-group Elastica --exclude-group e2e
+        env:
+          COMPOSER_ROOT_VERSION: "dev-main"
+      - name: Time the listing and the first line, alternating
+        run: |
+          set +e
+          cat > "$RUNNER_TEMP/first.py" <<'PY'
+          import subprocess, sys, time
+          t = time.monotonic()
+          p = subprocess.Popen(sys.argv[2:], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+          first = None
+          for line in p.stdout:
+              if first is None and line.strip():
+                  first = time.monotonic() - t
+          p.wait()
+          print(f"{sys.argv[1]}: first line {first or 0:.2f} s, total {time.monotonic() - t:.2f} s, exit {p.returncode}")
+          PY
+          args=(--exclude-group Elasticsearch --exclude-group Elastica --exclude-group e2e)
+          for round in 1 2 3 4 5; do
+            python3 "$RUNNER_TEMP/first.py" "list, composer exec" composer exec phpunit -- "${args[@]}" --list-tests-xml "$RUNNER_TEMP/l.xml"
+            python3 "$RUNNER_TEMP/first.py" "list, vendor/bin" vendor/bin/phpunit "${args[@]}" --list-tests-xml "$RUNNER_TEMP/l.xml"
+            python3 "$RUNNER_TEMP/first.py" "version, vendor/bin" vendor/bin/phpunit --version
+            python3 "$RUNNER_TEMP/first.py" "run, composer exec" composer exec phpunit -- "${args[@]}"
+            python3 "$RUNNER_TEMP/first.py" "mergify, composer exec" mergify ci test --framework phpunit -- composer exec phpunit -- "${args[@]}"
+            python3 "$RUNNER_TEMP/first.py" "run, vendor/bin" vendor/bin/phpunit "${args[@]}"
+            python3 "$RUNNER_TEMP/first.py" "mergify, vendor/bin" mergify ci test -- vendor/bin/phpunit "${args[@]}"
+          done
+          echo "tests listed: $(grep -c '<testMethod' "$RUNNER_TEMP/l.xml")"
+        env:
+          COMPOSER_ROOT_VERSION: "dev-main"

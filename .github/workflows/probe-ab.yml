@@ -1,0 +1,72 @@
+name: probe, 2026.12.28 against 2026.12.29
+
+on:
+  push:
+    branches: [probe-ab]
+
+jobs:
+  ab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    services:
+      mongodb:
+        image: mongo:5.0
+        ports:
+          - 27017:27017
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: "8.4"
+          extensions: mongodb, redis, amqp
+          ini-values: memory_limit=-1
+          tools: composer:v2
+          coverage: none
+      - name: Install the dependencies
+        run: |
+          composer require mongodb/mongodb --dev --no-update
+          composer require --no-update --no-interaction --dev elasticsearch/elasticsearch:^7
+          composer update --prefer-dist --no-interaction --no-progress
+      - name: Install both releases
+        run: |
+          for v in 2026.12.28 2026.12.29; do
+            python3 -m venv "$RUNNER_TEMP/v$v"
+            "$RUNNER_TEMP/v$v/bin/pip" install -q "mergify-cli==$v"
+            "$RUNNER_TEMP/v$v/bin/mergify" --version
+          done
+      - name: Warm up, untimed
+        continue-on-error: true
+        run: composer exec phpunit -- --exclude-group Elasticsearch --exclude-group Elastica --exclude-group e2e
+        env:
+          COMPOSER_ROOT_VERSION: "dev-main"
+      - name: Time the network
+        run: |
+          for i in 1 2 3 4 5; do
+            oidc=$(curl -s -o /dev/null -w '%{time_total}' -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=probe")
+            api=$(curl -s -o /dev/null -w '%{time_connect} %{time_total}' https://api.mergify.com/)
+            echo "net $i: GitHub ID token ${oidc} s, api.mergify.com connect+total ${api} s"
+          done
+      - name: Alternate the releases
+        run: |
+          set +e
+          i=0
+          for v in 2026.12.28 2026.12.29 2026.12.29 2026.12.28 2026.12.28 2026.12.29 2026.12.29 2026.12.28 2026.12.28 2026.12.29; do
+            i=$((i + 1))
+            log="$RUNNER_TEMP/run-$i.log"
+            echo "::group::run $i, $v"
+            start=$(date +%s.%N)
+            "$RUNNER_TEMP/v$v/bin/mergify" ci test --framework phpunit -- composer exec phpunit -- --exclude-group Elasticsearch --exclude-group Elastica --exclude-group e2e 2>&1 | while IFS= read -r l; do printf '%s %s\n' "$(date +%s.%N)" "$l"; done | tee "$log"
+            status=${PIPESTATUS[0]}
+            end=$(date +%s.%N)
+            echo "::endgroup::"
+            first=$(grep -m1 -E '^[0-9.]+ PHPUnit [0-9]' "$log" | cut -d' ' -f1)
+            last=$(grep -m1 -E '^[0-9.]+ (OK \(|Tests: )' "$log" | cut -d' ' -f1)
+            python3 -c "print(f'run $i, $v: step {$end-$start:.2f} s, start to PHPUnit {$first-$start:.2f} s, summary to end {$end-$last:.2f} s, exit $status')"
+          done
+        env:
+          COMPOSER_ROOT_VERSION: "dev-main"

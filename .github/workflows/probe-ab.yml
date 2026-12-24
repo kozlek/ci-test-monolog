@@ -1,4 +1,4 @@
-name: probe, 2026.12.28 against 2026.12.29
+name: probe, 2026.12.29 against 2026.12.30
 
 on:
   push:
@@ -36,7 +36,7 @@ jobs:
           COMPOSER_ROOT_VERSION: "dev-main"
       - name: Install both releases
         run: |
-          for v in 2026.12.28 2026.12.29; do
+          for v in 2026.12.29 2026.12.30; do
             python3 -m venv "$RUNNER_TEMP/v$v"
             "$RUNNER_TEMP/v$v/bin/pip" install -q "mergify-cli==$v"
             "$RUNNER_TEMP/v$v/bin/mergify" --version
@@ -57,7 +57,7 @@ jobs:
         run: |
           set +e
           i=0
-          for v in 2026.12.28 2026.12.29 2026.12.29 2026.12.28 2026.12.28 2026.12.29 2026.12.29 2026.12.28 2026.12.28 2026.12.29; do
+          for v in 2026.12.29 2026.12.30 2026.12.30 2026.12.29 2026.12.29 2026.12.30 2026.12.30 2026.12.29 2026.12.29 2026.12.30; do
             i=$((i + 1))
             log="$RUNNER_TEMP/run-$i.log"
             echo "::group::run $i, $v"
